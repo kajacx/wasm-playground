@@ -1,0 +1,16 @@
+#[unsafe(no_mangle)]
+pub extern "C" fn first_export_a(value: i32) -> i32 {
+    println!("first_export_a called with {value}");
+    return unsafe { invoke_on_host(2, value + 1) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn second_export_a(value: i32) -> i32 {
+    println!("second_export_a called with {value}");
+    return unsafe { invoke_on_host(3, value + 1) };
+}
+
+#[link(wasm_import_module = "wasmi_reenter")]
+unsafe extern "C" {
+    pub fn invoke_on_host(identifier: i32, value: i32) -> i32;
+}
