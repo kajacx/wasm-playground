@@ -1,6 +1,16 @@
+use std::sync::Mutex;
+
+static TIMES_ENTERED: Mutex<i32> = Mutex::new(0);
+
 #[unsafe(no_mangle)]
 pub extern "C" fn first_export_a(value: i32) -> i32 {
     println!("first_export_a called with {value}");
+
+    let mut lock = TIMES_ENTERED.try_lock().unwrap();
+    *lock += 1;
+    println!("Entered {} times", *lock);
+    drop(lock);
+
     if value >= 100 {
         return value;
     }
