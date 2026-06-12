@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 use wasmi::*;
 use wasmi_wasi::{WasiCtx, WasiCtxBuilder};
@@ -25,22 +25,24 @@ fn main() {
     wasmi_wasi::add_to_linker(&mut linker, |store: &mut WasiCtx| store)
         .expect("TODO: Failed to add WASI to linker");
 
-    let second_export_a_delayed: Arc<
-        Mutex<Option<Box<dyn Fn(Caller<WasiCtx>, i32) -> i32 + Send>>>,
-    > = Arc::new(Mutex::new(None));
+    let first_export_a_delayed: Arc<
+        RwLock<Option<Box<dyn Fn(Caller<WasiCtx>, i32) -> i32 + Send + Sync>>>,
+    > = Arc::new(RwLock::new(None));
+    let first_export_a_delayed_cloned = first_export_a_delayed.clone();
 
+    let second_export_a_delayed: Arc<
+        RwLock<Option<Box<dyn Fn(Caller<WasiCtx>, i32) -> i32 + Send + Sync>>>,
+    > = Arc::new(RwLock::new(None));
     let second_export_a_delayed_cloned = second_export_a_delayed.clone();
 
     let first_export_b_delayed: Arc<
-        Mutex<Option<Box<dyn Fn(Caller<WasiCtx>, i32) -> i32 + Send>>>,
-    > = Arc::new(Mutex::new(None));
-
+        RwLock<Option<Box<dyn Fn(Caller<WasiCtx>, i32) -> i32 + Send + Sync>>>,
+    > = Arc::new(RwLock::new(None));
     let first_export_b_delayed_cloned = first_export_b_delayed.clone();
 
     let second_export_b_delayed: Arc<
-        Mutex<Option<Box<dyn Fn(Caller<WasiCtx>, i32) -> i32 + Send>>>,
-    > = Arc::new(Mutex::new(None));
-
+        RwLock<Option<Box<dyn Fn(Caller<WasiCtx>, i32) -> i32 + Send + Sync>>>,
+    > = Arc::new(RwLock::new(None));
     let second_export_b_delayed_cloned = second_export_b_delayed.clone();
 
     linker
@@ -48,22 +50,27 @@ fn main() {
             "wasmi_reenter",
             "invoke_on_host",
             move |caller: Caller<WasiCtx>, identifier: i32, value: i32| {
+                if identifier == 0 {
+                    let lock = first_export_a_delayed_cloned.try_read().unwrap();
+                    let func = lock.as_ref().unwrap();
+                    return func(caller, value);
+                }
                 if identifier == 1 {
-                    let lock = second_export_a_delayed_cloned.try_lock().unwrap();
+                    let lock = second_export_a_delayed_cloned.try_read().unwrap();
                     let func = lock.as_ref().unwrap();
                     return func(caller, value);
                 }
                 if identifier == 2 {
-                    let lock = first_export_b_delayed_cloned.try_lock().unwrap();
+                    let lock = first_export_b_delayed_cloned.try_read().unwrap();
                     let func = lock.as_ref().unwrap();
                     return func(caller, value);
                 }
                 if identifier == 3 {
-                    let lock = second_export_b_delayed_cloned.try_lock().unwrap();
+                    let lock = second_export_b_delayed_cloned.try_read().unwrap();
                     let func = lock.as_ref().unwrap();
                     return func(caller, value);
                 }
-                return value + 1;
+                panic!("Invalid identifier: {identifier}");
             },
         )
         .expect("Add first_export_a");
@@ -108,21 +115,34 @@ fn main() {
         .typed::<i32, i32>(&mut store)
         .unwrap();
 
-    *second_export_a_delayed.lock().unwrap() =
+    *first_export_a_delayed.try_write().unwrap() =
+        Some(Box::new(move |mut caller: Caller<WasiCtx>, value: i32| {
+            first_export_a.call(&mut caller, value).unwrap()
+        }));
+
+    *second_export_a_delayed.try_write().unwrap() =
         Some(Box::new(move |mut caller: Caller<WasiCtx>, value: i32| {
             second_export_a.call(&mut caller, value).unwrap()
         }));
 
-    *first_export_b_delayed.lock().unwrap() =
+    *first_export_b_delayed.try_write().unwrap() =
         Some(Box::new(move |mut caller: Caller<WasiCtx>, value: i32| {
             first_export_b.call(&mut caller, value).unwrap()
         }));
 
-    *second_export_b_delayed.lock().unwrap() =
+    *second_export_b_delayed.try_write().unwrap() =
         Some(Box::new(move |mut caller: Caller<WasiCtx>, value: i32| {
             second_export_b.call(&mut caller, value).unwrap()
         }));
 
-    let answer = first_export_a.call(&mut store, 42).unwrap();
+    let first_export_a = instance_a
+        .get_export(&mut store, "first_export_a")
+        .unwrap()
+        .into_func()
+        .unwrap()
+        .typed::<i32, i32>(&mut store)
+        .unwrap();
+
+    let answer = first_export_a.call(&mut store, 67).unwrap();
     println!("The answer is: {answer}!");
 }

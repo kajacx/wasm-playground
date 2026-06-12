@@ -1,6 +1,9 @@
 #[unsafe(no_mangle)]
 pub extern "C" fn first_export_a(value: i32) -> i32 {
     println!("first_export_a called with {value}");
+    if value >= 100 {
+        return value;
+    }
     return unsafe { invoke_on_host(2, value + 1) };
 }
 
