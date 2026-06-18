@@ -39,13 +39,24 @@ fn main() {
         .func_wrap(
             "wasmi_reenter",
             "invoke_on_host",
-            |mut caller: Caller<StoreData>, identifier: i32, value: i32| {
+            |caller: Caller<StoreData>, identifier: i32, value: i32| {
+                println!("_HOST_G_ > Calling wasmi_reenter, id: {identifier}, val: {value}");
                 let func: TypedFunc<i32, i32> = caller.data().exports[identifier as usize].clone();
-                return func.call(&mut caller, value).expect("call inner func");
-                // return value + 1;
+                Ok(call_with_retries(caller, func, value))
             },
         )
-        .expect("Add first_export_a");
+        .expect("Add invoke_on_host");
+
+    linker
+        .func_wrap(
+            "wasmi_reenter",
+            "interrupt_me",
+            |_caller: Caller<StoreData>, value: i32| {
+                println!("_HOST_H_ > Calling interrupt_me, id: val: {value}");
+                return Err::<i32, _>(wasmi::Error::new("interrupt_me called"));
+            },
+        )
+        .expect("Add invoke_on_host");
 
     let instance_a = linker
         .instantiate_and_start(&mut store, &module_a)
@@ -92,6 +103,26 @@ fn main() {
     store.data_mut().exports.push(first_export_b);
     store.data_mut().exports.push(second_export_b);
 
-    let answer = first_export_a.call(&mut store, 67).unwrap();
-    println!("The answer is: {answer}!");
+    let result = first_export_a.call_resumable(&mut store, 67);
+    println!("_HOST_I_ The result is: {result:?}!");
+}
+
+fn call_with_retries(mut store: impl AsContextMut, func: TypedFunc<i32, i32>, arg: i32) -> i32 {
+    let mut result = func.call_resumable(&mut store, arg);
+    loop {
+        // println!("The result is: {result:?}!");
+        match result {
+            Ok(TypedResumableCall::Finished(res)) => {
+                println!("_HOST_J_ Resumable");
+                return res;
+            }
+            Ok(TypedResumableCall::HostTrap(trap)) => {
+                println!("_HOST_K_ Calling trap resume");
+                result = trap.resume(&mut store, &[Val::from(arg)]);
+                println!("_HOST_L_ Called trap resume");
+            }
+            Ok(TypedResumableCall::OutOfFuel(_fuel)) => panic!("Fuel"),
+            Err(err) => panic!("Error: {err:?}"),
+        }
+    }
 }
